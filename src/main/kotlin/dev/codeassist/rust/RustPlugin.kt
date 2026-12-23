@@ -55,6 +55,7 @@ class RustUiPlugin : UiPlugin {
     override val id = "dev.codeassist.rust"
 
     override fun contribute(ui: UiRegistration) {
+        RustColors.attributes.forEach(ui::colorAttribute)
         ui.editorLanguage(
             EditorLanguage(
                 id = RustPlugin.LANGUAGE,

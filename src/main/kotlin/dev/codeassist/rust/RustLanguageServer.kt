@@ -5,6 +5,7 @@ import dev.ide.lsp.LanguageServerConnection
 import dev.ide.lsp.LanguageServerContext
 import dev.ide.lsp.LanguageServerDefinition
 import dev.ide.platform.log.Logger
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
@@ -25,8 +26,8 @@ class RustLanguageServer(private val sdk: RustSdk, private val log: Logger) : La
         }
         val process = sdk.process(context.root, listOf("${sdk.rustAnalyzer}")).start()
         return LanguageServerConnection(
-            PushedDiagnostics.fromServer(process.inputStream),
-            PushedDiagnostics.toServer(process.outputStream),
+            Handshake.fromServer(process.inputStream),
+            Handshake.toServer(process.outputStream),
             process.errorStream,
         ) { process.destroy() }
     }
@@ -47,27 +48,43 @@ class RustLanguageServer(private val sdk: RustSdk, private val log: Logger) : La
          * The editor's checks get a build directory of their own, or they would hold the lock a Run waits for.
          */
         const val SETTINGS =
-            """{"cachePriming":{"enable":false},"numThreads":2,"lru":{"capacity":64},"cargo":{"targetDir":true},"check":{"command":"clippy"}}"""
+            """{"cachePriming":{"enable":false},"numThreads":2,"lru":{"capacity":64},"cargo":{"targetDir":true},"check":{"command":"clippy"},"semanticHighlighting":{"operator":{"enable":true},"punctuation":{"enable":true}}}"""
     }
 }
 
 /**
- * Has rust-analyzer push every diagnostic, by taking pulled ones out of the handshake in both directions.
+ * Settles two things between the IDE and rust-analyzer by editing the `initialize` request and its answer.
  *
- * What `cargo check` finds only ever comes pushed. The IDE, up to at least 3.59.0, ignores what a server pushes once the
- * server says it can be asked, so those errors never showed.
+ * Diagnostics are pushed, never pulled. What `cargo check` finds only ever comes pushed, and the IDE, up to at least
+ * 3.59.0, ignores what a server pushes once the server says it can be asked.
+ *
+ * Every token gets its color from rust-analyzer. The editor's own scanner takes the quote of a lifetime for the start of
+ * a character literal and colors the rest of the line as one, but the IDE says its scanner knows the language, for which
+ * rust-analyzer leaves out strings, keywords and punctuation. The IDE also ignores the types it takes for the scanner's
+ * work, so those go by other names.
  */
-internal object PushedDiagnostics {
+internal object Handshake {
     /** The client's side: the first message is the `initialize` request. */
     fun toServer(out: OutputStream): OutputStream = object : FilterOutputStream(out) {
-        private val first = FirstMessage { it.getJSONObject("params").getJSONObject("capabilities").getJSONObject("textDocument").remove("diagnostic") }
+        private val first = FirstMessage {
+            val document = it.getJSONObject("params").getJSONObject("capabilities").getJSONObject("textDocument")
+            document.remove("diagnostic")
+            document.optJSONObject("semanticTokens")?.put("augmentsSyntaxTokens", false)
+        }
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
         override fun write(b: ByteArray, off: Int, len: Int) = out.write(first.feed(b.copyOfRange(off, off + len)))
     }
 
     /** The server's side: the first message is the answer to it. */
     fun fromServer(input: InputStream): InputStream = object : InputStream() {
-        private val first = FirstMessage { it.getJSONObject("result").getJSONObject("capabilities").remove("diagnosticProvider") }
+        private val first = FirstMessage {
+            val capabilities = it.getJSONObject("result").getJSONObject("capabilities")
+            capabilities.remove("diagnosticProvider")
+            capabilities.optJSONObject("semanticTokensProvider")?.optJSONObject("legend")?.let { legend ->
+                val types = legend.getJSONArray("tokenTypes")
+                legend.put("tokenTypes", JSONArray((0 until types.length()).map { i -> RustColors.kindOf(types.getString(i)) }))
+            }
+        }
         private var ready = ByteArray(0)
         private var at = 0
 
