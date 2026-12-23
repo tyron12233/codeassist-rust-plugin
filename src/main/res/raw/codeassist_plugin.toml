@@ -14,10 +14,12 @@ capabilities = [
     "ui.action",
     "ui.screen",
     "ui.editorLanguage",
+    "ui.colorAttribute",
     "lang.server",
     "build.task",
     "build.runTask",
     "model.moduleType",
+    "model.facet",
     "fs.read",
     "fs.write",
     "net"
