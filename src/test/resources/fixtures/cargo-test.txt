@@ -1,0 +1,54 @@
+   Compiling fx v0.1.0 (/data/user/0/com.tyron.code/cache/rustfx)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s
+     Running unittests src/lib.rs (target/debug/build/fx/77d65186ec56e9f1/out/fx-77d65186ec56e9f1)
+
+running 5 tests
+test tests::fails ... FAILED
+test tests::later ... ignored, not yet
+test tests::panics - should panic ... ok
+test tests::passes ... ok
+test tests::quiet ... FAILED
+
+failures:
+
+---- tests::fails stdout ----
+some output
+
+thread 'tests::fails' (31586) panicked at src/lib.rs:16:51:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::fails
+    tests::quiet
+
+test result: FAILED. 2 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+     Running tests/api.rs (target/debug/build/fx/b747c18d8f7834a1/out/api-b747c18d8f7834a1)
+
+running 1 test
+test works ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fx
+
+running 2 tests
+test src/lib.rs - add (line 1) ... ok
+test src/lib.rs - add (line 4) ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test src/lib.rs - add (line 7) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+all doctests ran in 0.14s; merged doctests compilation took 0.11s
+error: 1 target failed:
+    `--lib`
