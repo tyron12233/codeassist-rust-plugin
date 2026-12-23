@@ -122,7 +122,7 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
     }
 
     /** Notes whose build output [dir] is, for [sweep]. */
-    private fun own(dir: Path, root: Path) {
+    internal fun own(dir: Path, root: Path) {
         val note = dir.resolve(OWNER)
         if (Files.exists(note)) return
         Files.createDirectories(dir)
@@ -130,14 +130,14 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
     }
 
     /** Deletes the build output of projects that are gone. It is out of the user's reach, so nobody else would. */
-    private fun sweep() {
+    internal fun sweep() {
         for (dir in home.resolve("target").toFile().listFiles().orEmpty()) {
             val root = runCatching { String(Files.readAllBytes(dir.toPath().resolve(OWNER))) }.getOrNull() ?: continue
             if (!Files.isDirectory(Paths.get(root))) dir.deleteRecursively()
         }
     }
 
-    private fun targetDir(root: Path): Path {
+    internal fun targetDir(root: Path): Path {
         val key = root.toAbsolutePath().normalize().toString()
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(6).joinToString("") { "%02x".format(it) }
         return home.resolve("target").resolve("${root.fileName}-$digest")

@@ -67,7 +67,8 @@ internal class CargoLibraryTask(
         }
         sdk.prepare()?.let { return failed(ctx, it, crate) }
         val wanted = facet.abis.ifEmpty { listOf(sdk.hostAbi.abiName) }.distinct()
-        // The IDE's Clean deletes the module's build directory. What cargo made is elsewhere, and has to go with it.
+        // Clearing build output in the IDE's storage settings deletes the module's build directory. What cargo made is
+        // elsewhere, and has to go with it.
         if (!Files.isDirectory(libraries)) sdk.clean(CargoPackages.rootOf(crate, projectRoot) ?: crate, all = false)
         val root = CargoPackages.rootOf(crate, projectRoot) ?: crate
         val wrote = HashSet<Path>()
