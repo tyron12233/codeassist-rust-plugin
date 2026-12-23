@@ -3,11 +3,11 @@
 [plugin]
 id = "dev.codeassist.rust"
 name = "Rust"
-version = "0.1.0"
+version = "1.0.0"
 # Must equal the IDE's PLUGIN_API_VERSION, or the plugin is rejected with that reason.
 apiVersion = 4
 minHostVersion = "3.51.0"
-description = "Rust on your device, with rustc, cargo and rust-analyzer included: build and run Cargo projects, use crates from crates.io, run tests, and get completion and errors as you type."
+description = "Rust on your device, with rustc, cargo and rust-analyzer included: build and run Cargo projects, use crates from crates.io, run tests, put Rust in Android apps, build WebAssembly pages, and get completion, errors and clippy's advice as you type."
 entryPoints = ["dev.codeassist.rust.RustPlugin"]
 uiEntryPoints = ["dev.codeassist.rust.RustUiPlugin"]
 capabilities = [

@@ -51,12 +51,15 @@ pack() {
 }
 
 stage() {
-  local abi=$1 arch triple stds=(rust-std-aarch64-linux-android_ rust-std-x86-64-linux-android_ rust-std-wasm32-unknown-unknown_)
+  local abi=$1 arch triple stds
   case "$abi" in
     arm64-v8a) arch=aarch64 triple=aarch64-linux-android ;;
     x86_64) arch=x86_64 triple=x86_64-linux-android ;;
     *) echo "no Rust for $abi" >&2; return 1 ;;
   esac
+  # Its own standard library, or everyone's.
+  stds=("rust-std-${triple//_/-}_")
+  [[ -z "${STD:-}" ]] || stds=(rust-std-aarch64-linux-android_ rust-std-x86-64-linux-android_ rust-std-wasm32-unknown-unknown_)
   local debs=build/debs src=build/src/$abi out=build/out/$abi
   mkdir -p "$debs"; rm -rf "build/src/$abi" "build/out/$abi" "build/root/$abi"
   local prefix="$src/data/data/com.termux/files/usr" package name sum file

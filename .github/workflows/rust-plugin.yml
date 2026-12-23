@@ -1,0 +1,166 @@
+name: Rust plugin release
+
+# Builds the Rust plugin as one release-signed APK per ABI, tries the x86_64 one on an emulator, and attaches them to a
+# release of this repository as CodeAssist-Rust-Plugin-<version>-<abi>.apk.
+#
+# The toolchain the plugin carries is not in the repository: tools/rust-toolchain/stage.sh downloads it from the
+# rust-toolchain-* prerelease, each package checked against a pinned checksum.
+#
+# Runs when a release is published (tags v*; the rust-toolchain-* releases hold packages, not the app), and by hand: with
+# a tag it attaches to that release, without one it only builds, and the APKs are this run's artifacts.
+#
+# Signing uses the IDE's upload key, from the repository secrets RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD,
+# RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD. This workflow never runs for a pull request.
+
+on:
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the APKs to (e.g. v1.0.0); empty to only build
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-plugin-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plugin:
+    name: Release APKs
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # By hand it builds the branch it was started on, so a fix can ship for a release that is already out.
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973"
+
+      - name: Stage the toolchain
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973" tools/rust-toolchain/stage.sh
+
+      - name: Test the plugin
+        run: ./gradlew testArm64DebugUnitTest --console=plain --stacktrace
+
+      # The keystore is written outside the checkout and only for the build step's lifetime.
+      - name: Build the release APKs
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          [[ -n "$RELEASE_KEYSTORE_BASE64" ]] || { echo "RELEASE_KEYSTORE_BASE64 is not set: the APKs would be unsigned" >&2; exit 1; }
+          export RELEASE_STORE_FILE="$RUNNER_TEMP/upload.jks"
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RELEASE_STORE_FILE"
+          trap 'rm -f "$RELEASE_STORE_FILE"' EXIT
+          ./gradlew assembleRelease --console=plain --stacktrace
+
+      - name: Check and name the APKs
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' src/main/res/raw/codeassist_plugin.toml | head -1)"
+          [[ -n "$version" ]] || { echo "no version in codeassist_plugin.toml" >&2; exit 1; }
+          mkdir -p dist
+          for build in arm64:arm64-v8a x64:x86_64; do
+            flavor="${build%%:*}" abi="${build#*:}"
+            apk="build/outputs/apk/$flavor/release/rust-plugin-$flavor-release.apk"
+            "$apksigner" verify "$apk"
+            for entry in rustc cargo rust_analyzer lld rustc_launch linker_launch rustexec; do
+              unzip -l "$apk" "lib/$abi/lib$entry.so" >/dev/null || { echo "$apk has no $entry" >&2; exit 1; }
+            done
+            unzip -l "$apk" assets/rust-sysroot.zip >/dev/null || { echo "$apk has no sysroot" >&2; exit 1; }
+            cp "$apk" "dist/CodeAssist-Rust-Plugin-$version-$abi.apk"
+          done
+          "$apksigner" verify --print-certs "dist/CodeAssist-Rust-Plugin-$version-arm64-v8a.apk" | grep -m1 SHA-256
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-plugin-release
+          path: dist/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  x86_64:
+    name: Try the x86_64 toolchain
+    needs: plugin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-plugin-release
+          path: dist
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build, run, test and lint a crate
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          disk-size: 8G
+          ram-size: 4096M
+          script: tools/rust-toolchain/smoke.sh emulator-5554 x86_64 "$(ls "$PWD"/dist/*-x86_64.apk)"
+
+  attach:
+    name: Attach to the release
+    needs: [ plugin, x86_64 ]
+    if: github.event.release.tag_name || inputs.tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-plugin-release
+          path: dist
+
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          gh release upload "$TAG" dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
+          echo "Attached to [$TAG](https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
+
+  # The app's Get plugins page: this version, with the release notes' first bullets as "What's new". The
+  # "Publish to the catalog" workflow does the same by hand, without building anything.
+  catalog:
+    name: Publish to the catalog
+    needs: attach
+    if: ${{ !github.event.release.prerelease }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: tyron12233/CodeAssist/.github/workflows/publish-plugin.yml@main
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
