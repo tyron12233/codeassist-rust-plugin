@@ -20,6 +20,7 @@ import dev.ide.model.Project
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -28,7 +29,13 @@ class RustRunTaskProvider(private val sdk: RustSdk) : RunTaskProvider {
 
     override fun tasksFor(module: Module): List<RunTaskSpec> {
         if (module.type.id != RustModuleType.ID) return emptyList()
-        return CargoPackages.programs(Paths.get(module.dir.path)).map { program ->
+        val dir = Paths.get(module.dir.path)
+        val web = if (CargoToml.read(dir)?.isCdylib != true) emptyList() else listOfNotNull(
+            RunTaskSpec("$SHOW${module.name}", "Show ${module.name} in the browser", "run")
+                .takeIf { Files.isRegularFile(dir.resolve(WasmTask.WEB).resolve("index.html")) },
+            RunTaskSpec("$WASM${module.name}", "Build for WebAssembly · ${module.name}", "build"),
+        )
+        return web + CargoPackages.programs(dir).map { program ->
             val label = if (program.kind == CargoProgram.Kind.EXAMPLE) "Run example ${program.name}" else "Run ${program.name}"
             RunTaskSpec("$RUN${module.name}:${program.kind.name.lowercase()}:${program.name}", label, "run")
         } + RunTaskSpec("$BUILD${module.name}", "cargo build · ${module.name}", "build") +
@@ -42,6 +49,11 @@ class RustRunTaskProvider(private val sdk: RustSdk) : RunTaskProvider {
         if (spec.id == "$BUILD${module.name}") {
             val console = RunConsole("cargo build · ${module.name}")
             return action("> cargo build", console, CargoTask(TaskName(":${module.name}:cargoBuild"), listOf("build"), dir, root, sdk, console))
+        }
+        if (spec.id == "$SHOW${module.name}" || spec.id == "$WASM${module.name}") {
+            val console = RunConsole("${module.name} · WebAssembly")
+            val task = WasmTask(TaskName(":${module.name}:wasm"), dir, root, sdk, console, serve = spec.id.startsWith(SHOW))
+            return action("> cargo build --target ${RustStd.WASM}", console, task)
         }
         if (spec.id == "$CLEAN${module.name}") {
             val console = RunConsole("cargo clean · ${module.name}")
@@ -63,6 +75,8 @@ class RustRunTaskProvider(private val sdk: RustSdk) : RunTaskProvider {
         const val RUN = "cargoRun:"
         const val BUILD = "cargoBuild:"
         const val CLEAN = "cargoClean:"
+        const val SHOW = "wasmShow:"
+        const val WASM = "wasmBuild:"
     }
 }
 

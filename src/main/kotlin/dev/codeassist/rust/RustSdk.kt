@@ -35,8 +35,7 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
         if (dir == "x86_64") RustAbi.X86_64 else RustAbi.ARM64
     }
 
-    /** Whether programs can be built for [abi]: its standard library is there. */
-    fun hasStd(abi: RustAbi): Boolean = Files.isDirectory(sysroot.resolve("lib/rustlib/${abi.triple}/lib"))
+    internal val std by lazy { RustStd(home.resolve("std"), sysroot, hostAbi, messages) }
 
     private val ndk by lazy { NdkClang(home.resolve("ndk"), log) }
 
@@ -61,6 +60,8 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
                 }
             }
             for (dir in listOf("home", "tmp", "cargo", "target")) Files.createDirectories(home.resolve(dir))
+            addStarterCrates()
+            std.link()
             sweep()
             preparedFor = native
             null
@@ -88,6 +89,7 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
             put("RUSTDOC", "${bin.resolve("rustdoc")}")
             put("RUSTFMT", "${bin.resolve("rustfmt")}")
             for (target in listOf("AARCH64", "X86_64")) put("CARGO_TARGET_${target}_LINUX_ANDROID_LINKER", "${bin.resolve("ld.lld")}")
+            put("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER", "${bin.resolve("rust-lld")}")
             // What the cc crate starts, by target. The launchers explain what is missing without the NDK plugin.
             for (abi in RustAbi.entries) {
                 val target = abi.triple.replace('-', '_')
@@ -141,6 +143,18 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
         return home.resolve("target").resolve("${root.fileName}-$digest")
     }
 
+    /** Moves the crates that came with the plugin to where cargo looks. What cargo has there already is newer. */
+    private fun addStarterCrates() {
+        val source = sysroot.resolve("starter-crates").toFile()
+        for (file in source.walkTopDown().filter { it.isFile }) {
+            val target = home.resolve("cargo").resolve(source.toPath().relativize(file.toPath()))
+            if (Files.exists(target)) continue
+            Files.createDirectories(target.parent)
+            Files.move(file.toPath(), target)
+        }
+        source.deleteRecursively()
+    }
+
     private fun unpackIfNeeded() {
         val stamp = sysroot.resolve(".unpacked")
         if (runCatching { String(Files.readAllBytes(stamp)) }.getOrNull() == STAMP) return
@@ -170,19 +184,12 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
         }
     }
 
-    private fun link(at: Path, target: Path) {
-        if (runCatching { Files.readSymbolicLink(at) }.getOrNull() == target) return
-        Files.createDirectories(at.parent)
-        Files.deleteIfExists(at)
-        Files.createSymbolicLink(at, target)
-    }
-
     companion object {
         /** The toolchain version staged by tools/rust-toolchain. */
         const val VERSION = "1.100.1"
 
         /** Changes whenever the packaged sysroot does, so a new one is unpacked afresh. */
-        private const val STAMP = "$VERSION-2"
+        private const val STAMP = "$VERSION-3"
         private const val OWNER = ".project"
         private const val ASSET = "assets/rust-sysroot.zip"
         const val NO_SDK = "This plugin has no Rust for this device. Install the build made for it (arm64-v8a or x86_64)."
@@ -191,6 +198,8 @@ class RustSdk(private val reg: PluginRegistration, private val log: Logger, priv
             "bin/rustc" to "librustc_launch.so",
             "bin/rustdoc" to "librustdoc_launch.so",
             "bin/ld.lld" to "liblinker_launch.so",
+            // By this name rustc says which kind of linker it wants, which is how it links WebAssembly.
+            "bin/rust-lld" to "liblinker_launch.so",
             "bin/clang" to "libcc_launch.so",
             "bin/clang++" to "libcxx_launch.so",
             "bin/ar" to "libar_launch.so",

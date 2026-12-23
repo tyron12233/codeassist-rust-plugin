@@ -61,6 +61,8 @@ class RustAppTemplate(private val sdk: RustSdk) : ProjectTemplate {
         if (kotlin) scaffold.writeText("app/src/main/kotlin/$path/MainActivity.kt", kotlinActivity(pkg, library))
         else scaffold.writeText("app/src/main/java/$path/MainActivity.java", javaActivity(pkg, library))
         scaffold.writeText("app/${facet.crate}/${CargoToml.FILE}", manifest(crate))
+        // With every version settled and its crates in the plugin, the first build needs no network.
+        lock(crate)?.let { scaffold.writeText("app/${facet.crate}/Cargo.lock", it) }
         scaffold.writeText("app/${facet.crate}/src/lib.rs", source(pkg))
         scaffold.writeText("app/src/main/AndroidManifest.xml", androidManifest(pkg))
         scaffold.writeText("app/src/main/res/values/strings.xml", strings(args.name))
@@ -83,6 +85,10 @@ class RustAppTemplate(private val sdk: RustSdk) : ProjectTemplate {
             }.joinToString("")
             return "Java_${mangle(className)}_${mangle(method)}"
         }
+
+        /** What tools/rust-toolchain/starter-crates.sh printed for the manifest below. */
+        internal fun lock(crate: String): String? = RustAppTemplate::class.java.classLoader?.getResourceAsStream("android-cargo.lock")
+            ?.use { String(it.readBytes()) }?.replace("\"app-crate-name\"", "\"$crate\"")
 
         internal fun manifest(crate: String) = """
             [package]

@@ -69,16 +69,18 @@ internal class CargoLibraryTask(
         val wanted = facet.abis.ifEmpty { listOf(sdk.hostAbi.abiName) }.distinct()
         // The IDE's Clean deletes the module's build directory. What cargo made is elsewhere, and has to go with it.
         if (!Files.isDirectory(libraries)) sdk.clean(CargoPackages.rootOf(crate, projectRoot) ?: crate, all = false)
+        val root = CargoPackages.rootOf(crate, projectRoot) ?: crate
         val wrote = HashSet<Path>()
         for ((index, abiName) in wanted.withIndex()) {
             ctx.checkCanceled()
             val abi = RustAbi.byName(abiName)
-            if (abi == null || !sdk.hasStd(abi)) {
-                warn(ctx, "No Rust library was built for $abiName: this plugin has no Rust standard library for it", crate)
+            if (abi == null) {
+                warn(ctx, "No Rust library was built for $abiName: this plugin builds for ${RustAbi.entries.joinToString { it.abiName }}", crate)
                 continue
             }
+            sdk.std.ensure(abi.triple, ctx.logger()::invoke)?.let { return failed(ctx, it, crate) }
             ctx.progress.report(index.toDouble() / wanted.size, "Building Rust for $abiName")
-            val built = build(ctx, crate, abi)
+            val built = cargoBuild(ctx, sdk, crate, root, arguments(facet, abi), ctx.logger()::invoke)
             if (built.code != 0) return TaskResult.Failed("The Rust crate ${facet.crate} did not build for $abiName")
             if (built.libraries.isEmpty()) {
                 return failed(ctx, "The crate makes no library for Android. Add this to its ${CargoToml.FILE}: [lib] crate-type = [\"cdylib\"]", crate.resolve(CargoToml.FILE))
@@ -91,37 +93,9 @@ internal class CargoLibraryTask(
             }
         }
         // An APK without the library installs, then fails when the app loads it.
-        if (wrote.isEmpty()) return failed(ctx, "No Rust library was built: this device builds for ${sdk.hostAbi.abiName}, and abis in ${module.name}/module.toml is $wanted", crate)
+        if (wrote.isEmpty()) return failed(ctx, "No Rust library was built: abis in ${module.name}/module.toml is $wanted", crate)
         removeOthers(wrote)
         return TaskResult.Success
-    }
-
-    private class Built(val code: Int, val libraries: List<Path>)
-
-    private suspend fun build(ctx: TaskContext, crate: Path, abi: RustAbi): Built {
-        val root = CargoPackages.rootOf(crate, projectRoot) ?: crate
-        val command = listOf("${sdk.cargo}") + arguments(facet, abi)
-        val messages = CargoMessages(crate.resolve(CargoToml.FILE))
-        val code = killableTool { cancellation ->
-            val process = sdk.process(root, command).directory(crate.toFile()).redirectErrorStream(true).start()
-            cancellation.attach(process)
-            process.outputStream.close()
-            try {
-                process.inputStream.bufferedReader().forEachLine { line ->
-                    val problem = messages.read(line)
-                    if (problem == null) {
-                        if (!line.startsWith("{")) ctx.logger()(line)
-                    } else {
-                        ctx.logger()(problem.rendered.trimEnd())
-                        ctx.diagnostics.report(problem.toDiagnostic(root, crate))
-                    }
-                }
-            } catch (e: IOException) {
-                if (!cancellation.isCancelled) throw e
-            }
-            process.waitFor()
-        }
-        return Built(code, messages.libraries)
     }
 
     /** Leaves an unchanged library alone, so nothing is packaged again for it. */
@@ -164,6 +138,34 @@ internal class CargoLibraryTask(
     }
 }
 
+/** What a build ended with, and the libraries it made. */
+internal class CargoBuilt(val code: Int, val libraries: List<Path>)
+
+/** Runs cargo with [args], which ask for its messages as JSON, for the crate at [crate]. Its problems go to [ctx]. */
+internal suspend fun cargoBuild(ctx: TaskContext, sdk: RustSdk, crate: Path, root: Path, args: List<String>, say: (String) -> Unit): CargoBuilt {
+    val messages = CargoMessages(crate.resolve(CargoToml.FILE))
+    val code = killableTool { cancellation ->
+        val process = sdk.process(root, listOf("${sdk.cargo}") + args).directory(crate.toFile()).redirectErrorStream(true).start()
+        cancellation.attach(process)
+        process.outputStream.close()
+        try {
+            process.inputStream.bufferedReader().forEachLine { line ->
+                val problem = messages.read(line)
+                if (problem == null) {
+                    if (!line.startsWith("{")) say(line)
+                } else {
+                    say(problem.rendered.trimEnd())
+                    ctx.diagnostics.report(problem.toDiagnostic(root, crate))
+                }
+            }
+        } catch (e: IOException) {
+            if (!cancellation.isCancelled) throw e
+        }
+        process.waitFor()
+    }
+    return CargoBuilt(code, messages.libraries)
+}
+
 /** Reads `cargo build --message-format=json` for the crate whose `Cargo.toml` is [manifest]. */
 internal class CargoMessages(private val manifest: Path) {
     /** The shared libraries that crate made. */
@@ -176,7 +178,7 @@ internal class CargoMessages(private val manifest: Path) {
         return when (json.optString("reason")) {
             "compiler-artifact" -> null.also {
                 if (Paths.get(json.optString("manifest_path")) == manifest && "cdylib" in json.getJSONObject("target").optJSONArray("crate_types").strings()) {
-                    json.optJSONArray("filenames").strings().filter { it.endsWith(".so") }.mapTo(libraries) { Paths.get(it) }
+                    json.optJSONArray("filenames").strings().filter { it.endsWith(".so") || it.endsWith(".wasm") }.mapTo(libraries) { Paths.get(it) }
                 }
             }
             "compiler-message" -> json.optJSONObject("message")?.let(::problem)

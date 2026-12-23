@@ -12,11 +12,14 @@ import dev.ide.model.FileIconExtensionPoint
 import dev.ide.model.ModuleTypeExtensionPoint
 import dev.ide.model.sync.PROJECT_IMPORTER_EP
 import dev.ide.model.template.ProjectTemplateExtensionPoint
+import dev.ide.platform.ServiceScopeLevel
 import dev.ide.platform.notify.USER_MESSAGES
 import dev.ide.plugin.Plugin
 import dev.ide.plugin.PluginRegistration
+import dev.ide.plugin.action.UI_ACTION_EP
 import dev.ide.plugin.ui.EditorLanguage
 import dev.ide.plugin.ui.FileIcon
+import dev.ide.plugin.ui.Screen
 import dev.ide.plugin.ui.SyntaxStyle
 import dev.ide.plugin.ui.UiPlugin
 import dev.ide.plugin.ui.UiRegistration
@@ -32,10 +35,14 @@ class RustPlugin : Plugin {
         reg.register(FACET_CODEC_EP, RustFacetCodec)
         reg.register(BUILD_PLUGIN_EP, RustBuildPlugin(sdk))
         reg.register(ProjectTemplateExtensionPoint, RustAppTemplate(sdk))
+        reg.register(ProjectTemplateExtensionPoint, RustWasmTemplate())
         reg.register(PROJECT_IMPORTER_EP, CargoImporter)
         reg.register(FileIconExtensionPoint, RustFileIconProvider)
         reg.register(RUN_TASK_PROVIDER_EP, RustRunTaskProvider(sdk))
         reg.register(TEST_PROVIDER_EP, RustTestProvider(sdk))
+        val crates = RustCrates(sdk)
+        reg.service(RUST_CRATES, ServiceScopeLevel.APPLICATION) { crates }
+        reg.register(UI_ACTION_EP, RustCratesAction(crates))
     }
 
     companion object {
@@ -60,6 +67,7 @@ class RustUiPlugin : UiPlugin {
             )
         )
         ui.fileIcon(FileIcon(RustFileIcons.RUST, RustFileIcons.SUFFIXES, badge = "R", color = 0xFFDEA584))
+        ui.screen(Screen(RustCratesAction.SCREEN, "Rust crates") { CratesScreen(it) })
     }
 
     private companion object {

@@ -11,6 +11,8 @@ description = "Rust on your device, with rustc, cargo and rust-analyzer included
 entryPoints = ["dev.codeassist.rust.RustPlugin"]
 uiEntryPoints = ["dev.codeassist.rust.RustUiPlugin"]
 capabilities = [
+    "ui.action",
+    "ui.screen",
     "ui.editorLanguage",
     "lang.server",
     "build.task",

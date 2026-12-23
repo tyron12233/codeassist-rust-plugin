@@ -14,6 +14,8 @@ internal class CargoToml private constructor(private val tables: List<Pair<Strin
     val packageName: String? get() = table("package")?.get("name") as? String
     val isWorkspace: Boolean get() = tables.any { (name, _) -> name == "workspace" || name.startsWith("workspace.") }
     val members: List<String> get() = strings("workspace", "members")
+    /** Whether the library is one that something other than Rust loads. */
+    val isCdylib: Boolean get() = "cdylib" in strings("lib", "crate-type") + strings("lib", "crate_type")
     val exclude: List<String> get() = strings("workspace", "exclude")
     val defaultRun: String? get() = table("package")?.get("default-run") as? String
 

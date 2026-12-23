@@ -9,6 +9,7 @@ plugins {
     // compiles with it. The SPI jars carry that version's metadata, which an older compiler rejects.
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
 /** Where `stage.sh` put its output. Override with `-Prust.toolchain.dir=...`. */
@@ -106,11 +107,17 @@ dependencies {
         testImplementation("com.github.tyron12233.CodeAssist:$module")
     }
     compileOnly(libs.kotlinx.coroutines.core)
+    compileOnly(libs.androidx.compose.runtime)
+    compileOnly(libs.androidx.compose.foundation)
+    compileOnly(libs.androidx.compose.ui)
+    compileOnly(libs.androidx.compose.material3)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.core)
+    // The Compose compiler needs its runtime on every classpath it compiles for.
+    testImplementation(libs.androidx.compose.runtime)
     // Android's own org.json is a stub in a unit test.
     testImplementation(libs.org.json)
 }
