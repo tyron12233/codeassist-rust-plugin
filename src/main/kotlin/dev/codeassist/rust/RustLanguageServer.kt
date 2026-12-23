@@ -29,7 +29,7 @@ class RustLanguageServer(private val sdk: RustSdk, private val log: Logger) : La
             Handshake.fromServer(process.inputStream),
             Handshake.toServer(process.outputStream),
             process.errorStream,
-        ) { process.destroy() }
+        ) { ProcessTree.kill(process) }
     }
 
     override fun initializationOptions(context: LanguageServerContext): String = SETTINGS
@@ -45,10 +45,11 @@ class RustLanguageServer(private val sdk: RustSdk, private val log: Logger) : La
     private companion object {
         /**
          * Chosen for a phone: no indexing of everything ahead of time, two threads, and a smaller syntax tree cache.
+         * It watches the files itself: the IDE does not see every change cargo makes to `Cargo.toml`.
          * The editor's checks get a build directory of their own, or they would hold the lock a Run waits for.
          */
         const val SETTINGS =
-            """{"cachePriming":{"enable":false},"numThreads":2,"lru":{"capacity":64},"cargo":{"targetDir":true},"check":{"command":"clippy"},"semanticHighlighting":{"operator":{"enable":true},"punctuation":{"enable":true}}}"""
+            """{"cachePriming":{"enable":false},"numThreads":2,"lru":{"capacity":64},"cargo":{"targetDir":true},"files":{"watcher":"server"},"check":{"command":"clippy"},"semanticHighlighting":{"operator":{"enable":true},"punctuation":{"enable":true}}}"""
     }
 }
 

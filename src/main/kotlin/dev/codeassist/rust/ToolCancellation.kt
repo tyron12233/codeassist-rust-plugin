@@ -1,5 +1,8 @@
 package dev.codeassist.rust
 
+import android.system.Os
+import android.system.OsConstants
+import java.io.File
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -15,8 +18,7 @@ import kotlinx.coroutines.withContext
  *
  * Blocking code (a cargo or program run) [attach]es the process it starts; the coroutine side
  * [cancel]s it. Both orders are handled: a cancel that arrives before the process exists kills it as soon as
- * it is attached. The same helper as the NDK plugin's: plugins load on classloaders of their own and cannot
- * share code.
+ * it is attached.
  */
 class ToolCancellation {
     private var process: Process? = null
@@ -30,7 +32,7 @@ class ToolCancellation {
     /** Record [process] as the one to kill. Kills it at once when the request was already cancelled. */
     @Synchronized
     fun attach(process: Process) {
-        if (cancelled) process.destroyForcibly() else this.process = process
+        if (cancelled) ProcessTree.kill(process) else this.process = process
     }
 
     /** Kill the attached process, if any. A no-op once the request has [finish]ed. */
@@ -38,7 +40,7 @@ class ToolCancellation {
     fun cancel() {
         if (finished) return
         cancelled = true
-        process?.destroyForcibly()
+        process?.let(ProcessTree::kill)
     }
 
     /** The request is over: nothing is attached any more, and a late cancel must not mark it cancelled. */
@@ -46,6 +48,44 @@ class ToolCancellation {
     fun finish() {
         finished = true
         process = null
+    }
+}
+
+/**
+ * Kills a process and everything it started, such as the compilers under a cargo.
+ *
+ * Not with [Process.destroyForcibly]: on Android that only sends SIGTERM, which the IDE's build process blocks, and what
+ * a process blocks its children block too.
+ */
+internal object ProcessTree {
+    private val PID = Regex("""pid=(\d+)""")
+
+    fun kill(process: Process) {
+        val root = PID.find(process.toString())?.groupValues?.get(1)?.toInt()
+        // From the top down: what is dead starts nothing more.
+        if (root != null && process.isAlive) for (pid in under(root, parents())) runCatching { Os.kill(pid, OsConstants.SIGKILL) }
+        process.destroyForcibly()
+    }
+
+    /** Every process of this app with the one that started it. */
+    private fun parents(): Map<Int, Int> = File("/proc").listFiles().orEmpty().mapNotNull { dir ->
+        val pid = dir.name.toIntOrNull() ?: return@mapNotNull null
+        val stat = runCatching { File(dir, "stat").readText() }.getOrNull() ?: return@mapNotNull null
+        parentIn(stat)?.let { pid to it }
+    }.toMap()
+
+    /** The parent in a line of `/proc/<pid>/stat`: `pid (name) state parent ...`, where a name can hold anything. */
+    internal fun parentIn(stat: String): Int? = stat.substringAfterLast(')').trim().split(' ').getOrNull(1)?.toIntOrNull()
+
+    /** [root] and all below it, parents first. */
+    internal fun under(root: Int, parents: Map<Int, Int>): List<Int> {
+        val found = mutableListOf(root)
+        var at = 0
+        while (at < found.size) {
+            val pid = found[at++]
+            found += parents.filter { it.value == pid && it.key !in found }.keys
+        }
+        return found
     }
 }
 
